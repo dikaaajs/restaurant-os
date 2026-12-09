@@ -1,4 +1,4 @@
-import { ArrowDownRight, ArrowUpRight, CalendarDays, ChevronDown, MoreHorizontal, ShoppingBag, Wallet, ReceiptText, UsersRound } from 'lucide-react'
+import { ArrowUpRight, CalendarDays, ChevronDown, MoreHorizontal, ShoppingBag, Wallet, ReceiptText, UsersRound } from 'lucide-react'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 const sales=[{day:'Mon',sales:2400},{day:'Tue',sales:3200},{day:'Wed',sales:2800},{day:'Thu',sales:4100},{day:'Fri',sales:3600},{day:'Sat',sales:5200},{day:'Sun',sales:4600}]
 const orders=[{id:'#ORD-1048',customer:'Olivia Rhye',initials:'OR',items:'2 items',time:'10:42 AM',amount:'$42.50',status:'Preparing'},{id:'#ORD-1047',customer:'Phoenix Baker',initials:'PB',items:'3 items',time:'10:35 AM',amount:'$68.00',status:'Ready'},{id:'#ORD-1046',customer:'Lana Steiner',initials:'LS',items:'1 item',time:'10:21 AM',amount:'$18.50',status:'Completed'},{id:'#ORD-1045',customer:'Demi Wilkinson',initials:'DW',items:'4 items',time:'10:08 AM',amount:'$86.00',status:'Preparing'}]
