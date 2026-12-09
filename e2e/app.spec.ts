@@ -1,0 +1,1 @@
+import {test,expect} from '@playwright/test';test('shows sign in when no session exists',async({page})=>{await page.goto('/');await expect(page.getByRole('heading',{name:'Welcome back'})).toBeVisible();await expect(page.getByRole('button',{name:'Sign in'})).toBeVisible()})
