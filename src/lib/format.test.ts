@@ -1,0 +1,1 @@
+import {describe,it,expect} from 'vitest';import {formatCompactNumber} from './format';describe('formatCompactNumber',()=>{it('formats large values compactly',()=>{expect(formatCompactNumber(1200)).toBe('1,2 rb')})})
