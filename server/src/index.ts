@@ -72,6 +72,7 @@ app.post('/api/payments/midtrans/webhook',wrap(async(q:Request,res:Response)=>{
  const failed=['deny','cancel','expire'].includes(body.transaction_status)
  const payment=await db.payment.findFirst({where:{providerReference:body.order_id}})
  if(!payment)return res.status(404).json({message:'Payment not found'})
+ if(Number(body.gross_amount)!==payment.amount)return res.status(400).json({message:'Payment amount mismatch'})
  const status=paid?'PAID':failed?(body.transaction_status==='expire'?'EXPIRED':'FAILED'):'PENDING'
  await db.payment.update({where:{id:payment.id},data:{status,paidAt:paid?new Date():null,rawNotification:body}})
  if(paid)await db.order.update({where:{id:payment.orderId},data:{status:'PENDING'}})
