@@ -1,10 +1,10 @@
-import {useState} from 'react'
+import {useState,type FormEvent} from 'react'
 import {useMenuQuery,useSaveMenuMutation,useDeleteMenuMutation,useCategoriesQuery,useCreateCategoryMutation} from '../../services/api'
 import {formatCurrency} from '../../lib/format'
 export function MenuPage(){
  const q=useMenuQuery(),cats=useCategoriesQuery(),[save]=useSaveMenuMutation(),[del]=useDeleteMenuMutation(),[addCategory]=useCreateCategoryMutation()
  const [form,setForm]=useState<any>(null),[newCategory,setNewCategory]=useState(''),[busy,setBusy]=useState(false)
- async function submit(e:React.FormEvent){e.preventDefault();setBusy(true);try{await save({...form,price:Number(form.price),availability:form.availability||'Available'}).unwrap();setForm(null)}catch{alert('Gagal menyimpan menu. Periksa data dan koneksi API.')}finally{setBusy(false)}}
+ async function submit(e:FormEvent){e.preventDefault();setBusy(true);try{await save({...form,price:Number(form.price),availability:form.availability||'Available'}).unwrap();setForm(null)}catch{alert('Gagal menyimpan menu. Periksa data dan koneksi API.')}finally{setBusy(false)}}
  async function createCategory(){if(!newCategory.trim())return;try{await addCategory({name:newCategory.trim()}).unwrap();setNewCategory('')}catch{alert('Kategori sudah ada atau gagal dibuat.')}}
  return <><div className="page-heading"><div><p className="eyebrow">CATALOG MANAGEMENT</p><h1>Menu</h1><p className="page-subtitle">Kelola menu, kategori, foto, harga, dan ketersediaan.</p></div><button className="primary-button" onClick={()=>setForm({name:'',category:cats.data?.[0]?.name||'',price:0,description:'',imageUrl:'',availability:'Available'})}>+ Tambah menu</button></div>
  <section className="panel category-manager"><div><h2>Kategori menu</h2><p className="page-subtitle">Kategori digunakan untuk filter menu pelanggan.</p></div><div className="category-add"><input className="search-input" placeholder="Nama kategori baru" value={newCategory} onChange={e=>setNewCategory(e.target.value)}/><button className="secondary-button" onClick={()=>void createCategory()}>Tambah kategori</button></div><div className="category-chips">{(cats.data||[]).map((c:any)=><span key={c.id}>{c.name}</span>)}</div></section>
