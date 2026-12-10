@@ -6,7 +6,8 @@ import rateLimit from 'express-rate-limit'
 import {PrismaClient} from '@prisma/client'
 import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
-import {z} from 'zod'\nimport {createHash} from 'node:crypto'
+import {z} from 'zod'
+import {createHash} from 'node:crypto'
 const app=express(),db=new PrismaClient(),port=Number(process.env.PORT||4000),secret=process.env.JWT_SECRET
 if(!secret)throw new Error('JWT_SECRET is required')
 app.use(helmet());app.use(cors({origin:process.env.CLIENT_ORIGIN||'http://localhost:5173'}));app.use(express.json({limit:'1mb'}))
