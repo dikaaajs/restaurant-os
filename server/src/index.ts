@@ -94,7 +94,50 @@ app.get('/api/reports/summary',auth,manager,wrap(async(_q:Request,res:Response)=
 app.get('/api/menu/categories',auth,wrap(async(_q:Request,res:Response)=>res.json(await db.menuCategory.findMany({orderBy:{sortOrder:'asc'}}))))
 app.post('/api/menu/categories',auth,manager,wrap(async(q:Request,res:Response)=>{const v=z.object({name:z.string().min(1).max(40)}).parse(q.body);res.status(201).json(await db.menuCategory.create({data:v}))}))
 
-app.get('/api/dashboard',auth,wrap(async(_q:Request,res:Response)=>{const [orders,revenue,menuItems,lowStock,recentOrders]=await Promise.all([db.order.count(),db.order.aggregate({where:{status:'COMPLETED'},_sum:{total:true}}),db.menuItem.count(),db.inventoryItem.count({where:{quantity:{lte:0}}}),db.order.findMany({orderBy:{createdAt:'desc'},take:6})]);res.json({orders,revenue:revenue._sum.total||0,menuItems,lowStock,recentOrders})}))
+app.get('/api/dashboard',auth,wrap(async(_q:Request,res:Response)=>{
+ const today=new Date()
+ const weekStart=new Date(today)
+ weekStart.setHours(0,0,0,0)
+ weekStart.setDate(weekStart.getDate()-6)
+ const previousWeekStart=new Date(weekStart)
+ previousWeekStart.setDate(previousWeekStart.getDate()-7)
+ const [orders,revenue,menuItems,lowStock,recentOrders,weeklyOrders,previousRevenue,weeklyItems]=await Promise.all([
+  db.order.count(),
+  db.order.aggregate({where:{status:'COMPLETED'},_sum:{total:true}}),
+  db.menuItem.count(),
+  db.inventoryItem.count({where:{quantity:{lte:0}}}),
+  db.order.findMany({orderBy:{createdAt:'desc'},take:6}),
+  db.order.findMany({where:{status:'COMPLETED',createdAt:{gte:weekStart}},select:{createdAt:true,total:true}}),
+  db.order.aggregate({where:{status:'COMPLETED',createdAt:{gte:previousWeekStart,lt:weekStart}},_sum:{total:true}}),
+  db.orderItem.findMany({where:{order:{status:'COMPLETED',createdAt:{gte:weekStart}}},select:{itemName:true,quantity:true,unitPrice:true,menuItem:{select:{category:true}}}})
+ ])
+ const dailyTotals=new Map<string,number>()
+ for(let offset=0;offset<7;offset++){
+  const date=new Date(weekStart)
+  date.setDate(weekStart.getDate()+offset)
+  dailyTotals.set(date.toISOString().slice(0,10),0)
+ }
+ for(const order of weeklyOrders){
+  const key=order.createdAt.toISOString().slice(0,10)
+  dailyTotals.set(key,(dailyTotals.get(key)||0)+order.total)
+ }
+ const popularMap=new Map<string,{name:string,category:string,sold:number,revenue:number}>()
+ for(const item of weeklyItems){
+  const current=popularMap.get(item.itemName)||{name:item.itemName,category:item.menuItem.category,sold:0,revenue:0}
+  current.sold+=item.quantity
+  current.revenue+=item.unitPrice*item.quantity
+  popularMap.set(item.itemName,current)
+ }
+ const weeklyRevenue=weeklyOrders.reduce((sum,order)=>sum+order.total,0)
+ const previousWeekTotal=previousRevenue._sum.total||0
+ const revenueChangePercent=previousWeekTotal>0?Math.round(((weeklyRevenue-previousWeekTotal)/previousWeekTotal)*100):null
+ res.json({
+  orders,revenue:revenue._sum.total||0,menuItems,lowStock,recentOrders,
+  weeklySales:[...dailyTotals.entries()].map(([date,sales])=>({date,sales})),
+  weeklyRevenue,revenueChangePercent,
+  popularItems:[...popularMap.values()].sort((a,b)=>b.sold-a.sold).slice(0,3)
+ })
+}))
 app.get('/api/orders',auth,wrap(async(_q:Request,res:Response)=>res.json(await db.order.findMany({orderBy:{createdAt:'desc'}}))))
 app.post('/api/orders',auth,manager,wrap(async(req:Request,res:Response)=>{const v=z.object({orderNumber:z.string().min(1),customerName:z.string().min(1),total:z.coerce.number().int().nonnegative()}).parse(req.body);res.status(201).json(await db.order.create({data:v}))}))
 app.patch('/api/orders/:id',auth,wrap(async(req:Request,res:Response)=>{const status=z.enum(['PENDING','PREPARING','READY','COMPLETED','CANCELLED']).parse(req.body.status);res.json(await db.order.update({where:{id:req.params.id},data:{status}}))}))
