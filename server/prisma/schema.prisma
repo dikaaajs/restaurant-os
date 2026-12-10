@@ -18,6 +18,18 @@ enum OrderStatus {
   COMPLETED
   CANCELLED
 }
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  EXPIRED
+  REFUNDED
+}
+enum PaymentMethod {
+  CASH
+  QRIS
+  BANK_TRANSFER
+}
 model User {
   id String @id @default(cuid())
   name String
@@ -28,14 +40,37 @@ model User {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
+model MenuCategory {
+  id String @id @default(cuid())
+  name String @unique
+  sortOrder Int @default(0)
+  menuItems MenuItem[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
 model MenuItem {
   id String @id @default(cuid())
   name String
   category String
+  categoryId String?
+  categoryRef MenuCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   price Int
   description String?
   imageUrl String?
   availability String @default("Available")
+  orderItems OrderItem[]
+  reviews Review[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([categoryId, availability])
+}
+model RestaurantTable {
+  id String @id @default(cuid())
+  name String
+  token String @unique @default(cuid())
+  capacity Int @default(2)
+  isActive Boolean @default(true)
+  orders Order[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
@@ -46,8 +81,51 @@ model Order {
   total Int
   status OrderStatus @default(PENDING)
   notes String?
+  tableId String?
+  table RestaurantTable? @relation(fields: [tableId], references: [id], onDelete: SetNull)
+  items OrderItem[]
+  payment Payment?
+  review Review?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  @@index([status, createdAt])
+  @@index([tableId, createdAt])
+}
+model OrderItem {
+  id String @id @default(cuid())
+  orderId String
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItemId String
+  menuItem MenuItem @relation(fields: [menuItemId], references: [id], onDelete: Restrict)
+  itemName String
+  unitPrice Int
+  quantity Int
+  notes String?
+  createdAt DateTime @default(now())
+}
+model Payment {
+  id String @id @default(cuid())
+  orderId String @unique
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  method PaymentMethod
+  status PaymentStatus @default(PENDING)
+  amount Int
+  providerReference String?
+  checkoutUrl String?
+  paidAt DateTime?
+  rawNotification Json?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+model Review {
+  id String @id @default(cuid())
+  orderId String @unique
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItemId String?
+  menuItem MenuItem? @relation(fields: [menuItemId], references: [id], onDelete: SetNull)
+  rating Int
+  comment String?
+  createdAt DateTime @default(now())
 }
 model InventoryItem {
   id String @id @default(cuid())
