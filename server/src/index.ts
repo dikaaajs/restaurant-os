@@ -6,7 +6,7 @@ import rateLimit from 'express-rate-limit'
 import {PrismaClient} from '@prisma/client'
 import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
-import {z} from 'zod'
+import {z} from 'zod'\nimport {createHash} from 'node:crypto'
 const app=express(),db=new PrismaClient(),port=Number(process.env.PORT||4000),secret=process.env.JWT_SECRET
 if(!secret)throw new Error('JWT_SECRET is required')
 app.use(helmet());app.use(cors({origin:process.env.CLIENT_ORIGIN||'http://localhost:5173'}));app.use(express.json({limit:'1mb'}))
@@ -17,6 +17,78 @@ const manager=(req:any,res:any,next:any)=>['OWNER','MANAGER'].includes(req.user?
 app.get('/api/health',(_q,res)=>res.json({status:'ok'}))
 app.post('/api/auth/register',wrap(async(req:Request,res:Response)=>{const v=z.object({name:z.string().min(2),email:z.string().email(),password:z.string().min(8)}).parse(req.body);const count=await db.user.count();if(count>0)return res.status(403).json({message:'Public registration is disabled after initial owner setup'});const exists=await db.user.findUnique({where:{email:v.email}});if(exists)return res.status(409).json({message:'Email already registered'});const user=await db.user.create({data:{name:v.name,email:v.email,passwordHash:await bcrypt.hash(v.password,12),role:'OWNER'},select:{id:true,name:true,email:true,role:true}});res.status(201).json({user,token:jwt.sign({sub:user.id,role:user.role},secret,{expiresIn:'8h'})})}))
 app.post('/api/auth/login',wrap(async(req:Request,res:Response)=>{const v=z.object({email:z.string().email(),password:z.string().min(1)}).parse(req.body);const user=await db.user.findUnique({where:{email:v.email}});if(!user||!(await bcrypt.compare(v.password,user.passwordHash)))return res.status(401).json({message:'Invalid email or password'});res.json({user:{id:user.id,name:user.name,email:user.email,role:user.role},token:jwt.sign({sub:user.id,role:user.role},secret,{expiresIn:'8h'})})}))
+
+const publicOrderSchema=z.object({tableToken:z.string().min(1),customerName:z.string().min(1).max(80),notes:z.string().max(500).optional(),items:z.array(z.object({menuItemId:z.string().min(1),quantity:z.number().int().min(1).max(30),notes:z.string().max(200).optional()})).min(1).max(30)})
+app.get('/api/public/menu',wrap(async(_q:Request,res:Response)=>{const [items,categories]=await Promise.all([db.menuItem.findMany({where:{availability:'Available'},orderBy:{name:'asc'}}),db.menuCategory.findMany({orderBy:{sortOrder:'asc'}})]);res.json({items,categories})}))
+app.get('/api/public/tables/:token',wrap(async(q:Request,res:Response)=>{const table=await db.restaurantTable.findUnique({where:{token:q.params.token},select:{id:true,name:true,isActive:true}});if(!table||!table.isActive)return res.status(404).json({message:'Table QR is invalid or inactive'});res.json(table)}))
+app.post('/api/public/orders',rateLimit({windowMs:60000,limit:8,standardHeaders:true,legacyHeaders:false}),wrap(async(q:Request,res:Response)=>{
+ const input=publicOrderSchema.parse(q.body)
+ const table=await db.restaurantTable.findUnique({where:{token:input.tableToken}})
+ if(!table||!table.isActive)return res.status(404).json({message:'Table is unavailable'})
+ const ids=[...new Set(input.items.map(i=>i.menuItemId))]
+ const menu=await db.menuItem.findMany({where:{id:{in:ids},availability:'Available'}})
+ if(menu.length!==ids.length)return res.status(400).json({message:'One or more menu items are unavailable'})
+ const order=await db.$transaction(async tx=>{
+  const items=input.items.map(i=>{const m=menu.find(x=>x.id===i.menuItemId)!;return {menuItemId:m.id,itemName:m.name,unitPrice:m.price,quantity:i.quantity,notes:i.notes}})
+  const total=items.reduce((sum,i)=>sum+i.unitPrice*i.quantity,0)
+  return tx.order.create({data:{orderNumber:'RO-'+Date.now().toString(36).toUpperCase()+'-'+randomOrderSuffix(),customerName:input.customerName,total,notes:input.notes,tableId:table.id,items:{create:items}},include:{items:true,table:true}})
+ })
+ res.status(201).json(order)
+}))
+function randomOrderSuffix(){return Math.random().toString(36).slice(2,6).toUpperCase()}
+app.get('/api/tables',auth,wrap(async(_q:Request,res:Response)=>res.json(await db.restaurantTable.findMany({include:{_count:{select:{orders:true}}},orderBy:{createdAt:'desc'}}))))
+app.post('/api/tables',auth,manager,wrap(async(q:Request,res:Response)=>{const v=z.object({name:z.string().min(1).max(40),capacity:z.coerce.number().int().min(1).max(30).default(2)}).parse(q.body);res.status(201).json(await db.restaurantTable.create({data:v}))}))
+app.patch('/api/tables/:id',auth,manager,wrap(async(q:Request,res:Response)=>{const v=z.object({name:z.string().min(1).max(40).optional(),capacity:z.coerce.number().int().min(1).max(30).optional(),isActive:z.boolean().optional()}).parse(q.body);res.json(await db.restaurantTable.update({where:{id:q.params.id},data:v}))}))
+app.get('/api/orders/:id',auth,wrap(async(q:Request,res:Response)=>{const order=await db.order.findUnique({where:{id:q.params.id},include:{items:true,table:true,payment:true,review:true}});if(!order)return res.status(404).json({message:'Order not found'});res.json(order)}))
+app.get('/api/payments',auth,wrap(async(_q:Request,res:Response)=>res.json(await db.payment.findMany({include:{order:{select:{orderNumber:true,customerName:true,total:true}}},orderBy:{createdAt:'desc'}}))))
+app.post('/api/orders/:id/payment',wrap(async(q:Request,res:Response)=>{
+ const method=z.enum(['QRIS','BANK_TRANSFER','CASH']).parse(q.body.method)
+ const order=await db.order.findUnique({where:{id:q.params.id},include:{payment:true}})
+ if(!order)return res.status(404).json({message:'Order not found'})
+ if(order.payment?.status==='PAID')return res.status(409).json({message:'Order is already paid'})
+ const payment=await db.payment.upsert({where:{orderId:order.id},create:{orderId:order.id,method,amount:order.total},update:{method,amount:order.total,status:'PENDING'}})
+ const serverKey=process.env.MIDTRANS_SERVER_KEY
+ if(!serverKey){return res.status(200).json({payment,mode:'manual',message:'Payment gateway is not configured. Configure MIDTRANS_SERVER_KEY for live checkout.'})}
+ const authHeader=Buffer.from(serverKey+':').toString('base64')
+ const production=process.env.MIDTRANS_IS_PRODUCTION==='true'
+ const endpoint=production?'https://app.midtrans.com/snap/v1/transactions':'https://app.sandbox.midtrans.com/snap/v1/transactions'
+ const response=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json',authorization:'Basic '+authHeader},body:JSON.stringify({transaction_details:{order_id:order.orderNumber,gross_amount:order.total},customer_details:{first_name:order.customerName},enabled_payments:method==='QRIS'?['qris']:method==='BANK_TRANSFER'?['bank_transfer']:['qris','bank_transfer'],callbacks:{finish:process.env.PAYMENT_FINISH_URL||'http://localhost:5173/order/'+order.id}})})
+ const payload:any=await response.json()
+ if(!response.ok)throw Object.assign(new Error(payload.error_messages?.join(', ')||'Payment provider error'),{status:502})
+ const updated=await db.payment.update({where:{id:payment.id},data:{providerReference:order.orderNumber,checkoutUrl:payload.redirect_url}})
+ res.json({payment:updated,mode:'midtrans',token:payload.token,redirectUrl:payload.redirect_url})
+}))
+app.post('/api/payments/midtrans/webhook',wrap(async(q:Request,res:Response)=>{
+ const body=q.body
+ const key=process.env.MIDTRANS_SERVER_KEY
+ if(!key)return res.status(503).json({message:'Payment gateway is not configured'})
+ const expected=createHash('sha512').update(String(body.order_id)+String(body.status_code)+String(body.gross_amount)+key).digest('hex')
+ if(expected!==body.signature_key)return res.status(401).json({message:'Invalid payment signature'})
+ const paid=['settlement','capture'].includes(body.transaction_status)&&body.fraud_status!=='deny'
+ const failed=['deny','cancel','expire'].includes(body.transaction_status)
+ const payment=await db.payment.findFirst({where:{providerReference:body.order_id}})
+ if(!payment)return res.status(404).json({message:'Payment not found'})
+ const status=paid?'PAID':failed?(body.transaction_status==='expire'?'EXPIRED':'FAILED'):'PENDING'
+ await db.payment.update({where:{id:payment.id},data:{status,paidAt:paid?new Date():null,rawNotification:body}})
+ if(paid)await db.order.update({where:{id:payment.orderId},data:{status:'PENDING'}})
+ res.json({received:true})
+}))
+app.post('/api/orders/:id/review',wrap(async(q:Request,res:Response)=>{
+ const v=z.object({rating:z.number().int().min(1).max(5),comment:z.string().max(500).optional()}).parse(q.body)
+ const order=await db.order.findUnique({where:{id:q.params.id},include:{payment:true}})
+ if(!order||order.payment?.status!=='PAID')return res.status(403).json({message:'Only paid orders can be reviewed'})
+ const review=await db.review.upsert({where:{orderId:order.id},create:{orderId:order.id,rating:v.rating,comment:v.comment},update:{rating:v.rating,comment:v.comment}})
+ res.status(201).json(review)
+}))
+app.get('/api/menu/ratings',auth,wrap(async(_q:Request,res:Response)=>res.json(await db.review.groupBy({by:['menuItemId'],_avg:{rating:true},_count:{rating:true}}))))
+app.get('/api/reports/summary',auth,manager,wrap(async(_q:Request,res:Response)=>{
+ const since=new Date();since.setDate(since.getDate()-7)
+ const [orders,revenue,pending,popular]=await Promise.all([db.order.count({where:{createdAt:{gte:since}}}),db.payment.aggregate({where:{status:'PAID',createdAt:{gte:since}},_sum:{amount:true}}),db.order.count({where:{status:{in:['PENDING','PREPARING']}}}),db.orderItem.groupBy({by:['menuItemId','itemName'],_sum:{quantity:true},_count:{_all:true},orderBy:{_sum:{quantity:'desc'}},take:5})])
+ res.json({orders,revenue:revenue._sum.amount||0,pending,popular})
+}))
+app.get('/api/menu/categories',auth,wrap(async(_q:Request,res:Response)=>res.json(await db.menuCategory.findMany({orderBy:{sortOrder:'asc'}}))))
+app.post('/api/menu/categories',auth,manager,wrap(async(q:Request,res:Response)=>{const v=z.object({name:z.string().min(1).max(40)}).parse(q.body);res.status(201).json(await db.menuCategory.create({data:v}))}))
+
 app.get('/api/dashboard',auth,wrap(async(_q:Request,res:Response)=>{const [orders,revenue,menuItems,lowStock,recentOrders]=await Promise.all([db.order.count(),db.order.aggregate({where:{status:'COMPLETED'},_sum:{total:true}}),db.menuItem.count(),db.inventoryItem.count({where:{quantity:{lte:0}}}),db.order.findMany({orderBy:{createdAt:'desc'},take:6})]);res.json({orders,revenue:revenue._sum.total||0,menuItems,lowStock,recentOrders})}))
 app.get('/api/orders',auth,wrap(async(_q:Request,res:Response)=>res.json(await db.order.findMany({orderBy:{createdAt:'desc'}}))))
 app.post('/api/orders',auth,manager,wrap(async(req:Request,res:Response)=>{const v=z.object({orderNumber:z.string().min(1),customerName:z.string().min(1),total:z.coerce.number().int().nonnegative()}).parse(req.body);res.status(201).json(await db.order.create({data:v}))}))
