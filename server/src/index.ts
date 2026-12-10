@@ -49,12 +49,13 @@ app.post('/api/orders/:id/payment',wrap(async(q:Request,res:Response)=>{
  if(!order)return res.status(404).json({message:'Order not found'})
  if(order.payment?.status==='PAID')return res.status(409).json({message:'Order is already paid'})
  const payment=await db.payment.upsert({where:{orderId:order.id},create:{orderId:order.id,method,amount:order.total},update:{method,amount:order.total,status:'PENDING'}})
+ if(method==='CASH')return res.status(200).json({payment,mode:'manual',message:'Silakan lakukan pembayaran di kasir. Staf restoran akan mengonfirmasi pembayaran.'})
  const serverKey=process.env.MIDTRANS_SERVER_KEY
- if(!serverKey){return res.status(200).json({payment,mode:'manual',message:'Payment gateway is not configured. Configure MIDTRANS_SERVER_KEY for live checkout.'})}
+ if(!serverKey){return res.status(200).json({payment,mode:'manual',message:'Payment gateway is not configured. Configure MIDTRANS_SERVER_KEY for sandbox checkout.'})}
  const authHeader=Buffer.from(serverKey+':').toString('base64')
  const production=process.env.MIDTRANS_IS_PRODUCTION==='true'
  const endpoint=production?'https://app.midtrans.com/snap/v1/transactions':'https://app.sandbox.midtrans.com/snap/v1/transactions'
- const response=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json',authorization:'Basic '+authHeader},body:JSON.stringify({transaction_details:{order_id:order.orderNumber,gross_amount:order.total},customer_details:{first_name:order.customerName},enabled_payments:method==='QRIS'?['qris']:method==='BANK_TRANSFER'?['bank_transfer']:['qris','bank_transfer'],callbacks:{finish:process.env.PAYMENT_FINISH_URL||'http://localhost:5173/order/'+order.id}})})
+ const response=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json',authorization:'Basic '+authHeader},body:JSON.stringify({transaction_details:{order_id:order.orderNumber,gross_amount:order.total},customer_details:{first_name:order.customerName},enabled_payments:method==='QRIS'?['qris']:method==='BANK_TRANSFER'?['bank_transfer']:['qris','bank_transfer'],callbacks:{finish:process.env.PAYMENT_FINISH_URL||'http://localhost:5173/'}})})
  const payload:any=await response.json()
  if(!response.ok)throw Object.assign(new Error(payload.error_messages?.join(', ')||'Payment provider error'),{status:502})
  const updated=await db.payment.update({where:{id:payment.id},data:{providerReference:order.orderNumber,checkoutUrl:payload.redirect_url}})
