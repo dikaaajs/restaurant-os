@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useState} from 'react'
+import {useMemo,useState} from 'react'
 import {useParams} from 'react-router-dom'
 import {usePublicMenuQuery,usePublicTableQuery,usePlacePublicOrderMutation,useCreatePaymentMutation,usePublicOrderStatusQuery,useSubmitReviewMutation} from '../../services/api'
 import {formatCurrency} from '../../lib/format'
@@ -10,11 +10,11 @@ export function CustomerOrderPage(){
  const [placeOrder,{isLoading:placing}]=usePlacePublicOrderMutation()
  const [createPayment]=useCreatePaymentMutation()
  const [submitReview]=useSubmitReviewMutation()
- const statusQuery=usePublicOrderStatusQuery(order?.id||'',{skip:!order?.id})
  const [cart,setCart]=useState<CartLine[]>([])
  const [customerName,setCustomerName]=useState('')
  const [notes,setNotes]=useState('')
  const [order,setOrder]=useState<any>(null)
+ const statusQuery=usePublicOrderStatusQuery(order?.id||'',{skip:!order?.id})
  const [message,setMessage]=useState('')
  const [category,setCategory]=useState('All')
  const [search,setSearch]=useState('')
